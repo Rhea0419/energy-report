@@ -37,8 +37,9 @@ class Collector:
         resp.raise_for_status()
         return resp.json()
 
-    def collect_account(self, name: str, pages: int = 1) -> list[Article]:
-        """Collect new articles from one account, up to `pages` pages."""
+    def collect_account(self, name: str, pages: int = 1, force: bool = False) -> list[Article]:
+        """Collect new articles from one account, up to `pages` pages.
+        If force=True, don't stop on empty pages."""
         cs = self.state.accounts.get(name)
         if not cs or not cs.enabled:
             return []
@@ -80,8 +81,8 @@ class Collector:
             cs.total_articles = count_articles(name)
             cs.last_page = page
 
-            # If this page had no new articles, stop paginating
-            if page_articles == 0:
+            # If this page had no new articles, stop paginating (unless force mode)
+            if page_articles == 0 and not force:
                 break
 
         cs.last_collected = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -89,13 +90,13 @@ class Collector:
         self._save()
         return new_articles
 
-    def collect_all(self, pages_per_account: int = 1) -> dict[str, list[Article]]:
+    def collect_all(self, pages_per_account: int = 1, force: bool = False) -> dict[str, list[Article]]:
         """Collect from all enabled accounts."""
         results = {}
         for acct in ACCOUNTS:
             name = acct["name"]
             try:
-                arts = self.collect_account(name, pages=pages_per_account)
+                arts = self.collect_account(name, pages=pages_per_account, force=force)
                 results[name] = arts
             except Exception as e:
                 cs = self.state.accounts.get(name)
@@ -104,6 +105,11 @@ class Collector:
                 results[name] = []
         self.state.last_global_collection = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         self._save()
+        # Auto-sync to seed-data for rebuild resilience
+        try:
+            _sync_to_seed()
+        except Exception:
+            pass
         return results
 
     def get_status(self) -> dict:
@@ -127,6 +133,28 @@ class Collector:
 
     def _save(self):
         save_state(self.state)
+
+
+def _sync_to_seed():
+    """Pack articles into tarball for rebuild resilience."""
+    import tarfile, os, subprocess
+    from pathlib import Path
+    src = Path("../data/raw-article")
+    dst = Path("../seed-data/articles-seed.tar.gz")
+    if not os.getenv("HF_SPACE") or not src.exists():
+        return
+    try:
+        with tarfile.open(dst, "w:gz") as tar:
+            tar.add(src, arcname="raw-article")
+        subprocess.run(
+            ["python3", "-m", "huggingface_hub.commands.upload", "upload",
+             "Rhea0419/energy-report", str(dst), "seed-data/articles-seed.tar.gz",
+             "--repo-type", "space"],
+            capture_output=True, text=True, timeout=60,
+            env={**os.environ, "HF_TOKEN": os.getenv("HF_TOKEN", "")}
+        )
+    except Exception:
+        pass
 
 
 _collector_instance: Optional[Collector] = None

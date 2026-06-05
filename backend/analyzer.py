@@ -62,6 +62,51 @@ REPORT_PROMPT = """你是一位采购研究中心资深分析师，为"供应链
 
 直接输出Markdown格式的月报内容。"""
 
+WEEKLY_PROMPT = """你是一位采购研究中心资深分析师，为"供应链服务中心（采购研究中心）"撰写产业链价格指数周报。
+
+报告时间：{start_date} 至 {end_date}
+
+以下是本期相关文章：
+
+{articles}
+
+请按照以下格式生成周报（直接输出Markdown，不要额外说明）：
+
+# 产业链价格指数周报
+
+## 【光伏行业价格走势及分析】
+### 一、产业链价格走势
+总结本期光伏产业链（硅料、硅片、电池片、组件、光伏玻璃、EVA粒子等）各环节价格变化。
+
+### 二、价格分析
+分析价格变动原因，包括供需关系、成本变化、政策影响等。
+
+### 三、供需及市场分析
+光伏行业供需格局、产能变化、招投标动态、市场情绪等综合分析。
+
+## 【风电行业价格走势及分析】
+### 一、产业链价格走势
+总结风电产业链（风机、塔筒、叶片、铸件、海缆等）各环节价格及招标价格变化。
+
+### 二、价格分析
+分析价格变动原因。
+
+### 三、供需及市场分析
+风电行业供需格局、项目进展、政策等综合分析。
+
+## 【储能行业价格走势及分析】
+### 一、产业链价格走势
+总结储能产业链（电芯、系统集成、EPC等）各环节价格变化。
+
+### 二、价格分析
+分析价格变动原因。
+
+### 三、供需及市场分析
+储能行业供需格局、项目进展等综合分析。
+
+## 总结
+本期产业链价格总体趋势、关键数据回顾、下期展望。"""
+
 
 class Analyzer:
     def __init__(self):
@@ -127,43 +172,21 @@ class Analyzer:
 
     def analyze_unanalyzed(self, limit: int = 20) -> list[Article]:
         """Find and analyze articles that haven't been analyzed yet."""
+        from storage import list_articles
+        articles = list_articles(analyzed_only=False, limit=10000)
+        # Filter to unanalyzed
+        unanalyzed = [a for a in articles if not a.ai_summary]
         results = []
         count = 0
-        for md in sorted(RAW_ARTICLE_DIR.rglob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
+        for art in unanalyzed:
             if count >= limit:
                 break
-            fm = read_frontmatter(md)
-            if not fm or fm.get("ai_summary"):
-                continue
-
-            art = Article(
-                appmsgid=fm.get("appmsgid", 0),
-                title=fm.get("title", ""),
-                url=fm.get("url", ""),
-                digest=fm.get("digest", ""),
-                cover_url=fm.get("cover_url", ""),
-                post_time=0,
-                post_time_str=fm.get("post_time", ""),
-                position=fm.get("position", 0),
-                item_show_type=fm.get("item_show_type", 0),
-                msg_status=0, msg_fail_reason="", is_deleted="0",
-                original=0, types=0, pre_post_time=0, update_time=0,
-                send_to_fans_num=-1, pic_cdn_url_16_9="",
-                pic_cdn_url_1_1="", pic_cdn_url_235_1="",
-                source=fm.get("source", ""),
-            )
-
             art = self.analyze_article(art)
             if art.ai_analyzed:
-                update_article_frontmatter(md, art)
+                from storage import update_article_frontmatter
+                update_article_frontmatter(None, art)
                 results.append(art)
                 count += 1
-
-        if results:
-            months = set(a.month_key for a in results)
-            for m in months:
-                save_knowledge_base(m)
-
         return results
 
     def generate_report(self, month: str, theme: str = "综合") -> str:
@@ -172,11 +195,14 @@ class Analyzer:
             return "# 错误: 未配置 AI API Key"
 
         articles = list_articles(month=month, analyzed_only=True)
+        if not articles:
+            # Fall back to all articles if none analyzed yet
+            articles = list_articles(month=month, analyzed_only=False)
         if theme != "综合":
             articles = [a for a in articles if theme in a.category]
 
         if not articles:
-            return f"# {theme}月报 — {month}\n\n本月暂无相关文章数据。"
+            return f"# {theme}月报 — {month}\n\n本月暂无相关文章数据。\n\n> 提示：请先在「文章列表」点击「📥 采集新文章」获取最新数据。"
 
         articles_text = "\n\n---\n\n".join([
             f"### {a.title}\n来源: {a.source} | {a.post_time_str}\n摘要: {a.ai_summary}\n"

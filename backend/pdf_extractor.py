@@ -2,16 +2,20 @@
 from __future__ import annotations
 import os
 import re
-from pathlib import Path
-
-# Use system Python 3.9 which has fitz installed
-import subprocess
 import json
+import subprocess
+from pathlib import Path
+from config import OBSIDIAN_VAULT
 
-
-PDF_DIR = Path("/Users/rhea/Obsidian data/work/采购研究月报")
-OUTPUT_DIR = Path("/Users/rhea/Obsidian data/work/past-reports")
-SYSTEM_PYTHON = "/Library/Developer/CommandLineTools/usr/bin/python3"
+# Local vs cloud paths
+if os.getenv("HF_SPACE") or os.getenv("RENDER"):
+    PDF_DIR = Path("../seed-data/采购研究月报")
+    OUTPUT_DIR = Path("../seed-data/past-reports")
+    SYSTEM_PYTHON = "python3"
+else:
+    PDF_DIR = Path("/Users/rhea/Obsidian data/work/采购研究月报")
+    OUTPUT_DIR = Path("/Users/rhea/Obsidian data/work/past-reports")
+    SYSTEM_PYTHON = "/Library/Developer/CommandLineTools/usr/bin/python3"
 
 
 def extract_all_pdfs() -> list[dict]:
