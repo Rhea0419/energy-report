@@ -19,13 +19,16 @@ async def lifespan(app: FastAPI):
     from storage import ensure_dirs
     ensure_dirs()
     # Extract seed article data on first run / after rebuild
-    import tarfile
-    seed_tar = Path("../seed-data/articles-seed.tar.gz")
-    raw_dir = Path("../data/raw-article")
-    if seed_tar.exists() and (not raw_dir.exists() or len(list(raw_dir.rglob("*.md"))) < 10):
-        raw_dir.mkdir(parents=True, exist_ok=True)
-        with tarfile.open(seed_tar, "r:gz") as tar:
-            tar.extractall(path=raw_dir.parent)
+    try:
+        import tarfile
+        seed_tar = Path("../seed-data/articles-seed.tar.gz")
+        raw_dir = Path("../data/raw-article")
+        if seed_tar.exists() and (not raw_dir.exists() or len(list(raw_dir.rglob("*.md"))) < 10):
+            raw_dir.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(seed_tar, "r:gz") as tar:
+                tar.extractall(path=raw_dir.parent)
+    except Exception as e:
+        print(f"[lifespan] seed data extraction skipped: {e}")
     from scheduler import start_scheduler, stop_scheduler
     start_scheduler()
     yield
