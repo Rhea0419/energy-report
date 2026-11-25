@@ -165,7 +165,6 @@ class Analyzer:
             article.importance = int(result.get("importance", 1))
             article.ai_analyzed = True
         except Exception as e:
-            article.ai_summary = f"[分析失败: {e}]"
             article.ai_analyzed = False
 
         return article

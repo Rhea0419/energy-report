@@ -1,9 +1,11 @@
-from fastapi import FastAPI, Query, BackgroundTasks, Request
+from fastapi import FastAPI, Query, Request, HTTPException, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from contextlib import asynccontextmanager
 from pathlib import Path
+import os
+import secrets
 
 from collector import get_collector
 from analyzer import get_analyzer
@@ -37,12 +39,40 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="智擎商研", version="0.1.0", lifespan=lifespan)
 
+_cors_origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",") if origin.strip()]
+if not _cors_origins:
+    _cors_origins = ["https://rhea0419-energy-report.hf.space"]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=_cors_origins,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Admin-Token"],
 )
+
+
+def require_admin(request: Request) -> None:
+    """Protect mutating and cost-incurring endpoints with a shared admin token."""
+    configured = os.getenv("ADMIN_TOKEN", "")
+    supplied = request.headers.get("X-Admin-Token", "")
+    auth = request.headers.get("Authorization", "")
+    if not supplied and auth.lower().startswith("bearer "):
+        supplied = auth[7:].strip()
+    if not configured:
+        raise HTTPException(status_code=503, detail="ADMIN_TOKEN is not configured")
+    if not supplied or not secrets.compare_digest(supplied, configured):
+        raise HTTPException(status_code=401, detail="Admin authentication required")
+
+
+def safe_file(base: Path, filename: str, allowed_suffixes: set[str]) -> Path:
+    """Resolve a user-selected file while preventing traversal outside base."""
+    if not filename or Path(filename).name != filename:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    candidate = (base / filename).resolve()
+    resolved_base = base.resolve()
+    if candidate.parent != resolved_base or candidate.suffix.lower() not in allowed_suffixes:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    return candidate
 
 # ── 采集 API ──────────────────────────────────────
 
@@ -51,8 +81,30 @@ def get_status():
     return get_collector().get_status()
 
 
+@app.get("/api/health/live")
+def health_live():
+    return {"status": "ok", "service": "zhiqing-energy-report"}
+
+
+@app.get("/api/health/ready")
+def health_ready():
+    checks = {"frontend": FRONTEND_HTML.exists() if "FRONTEND_HTML" in globals() else True}
+    try:
+        list_articles(limit=1)
+        checks["supabase"] = True
+    except Exception:
+        checks["supabase"] = False
+    try:
+        checks["prices"] = bool(get_latest_prices())
+    except Exception:
+        checks["prices"] = False
+    if not all(checks.values()):
+        raise HTTPException(status_code=503, detail={"status": "degraded", "checks": checks})
+    return {"status": "ready", "checks": checks}
+
+
 @app.get("/api/collect-all")
-def collect_all_get(pages: int = 1, force: bool = False):
+def collect_all_get(pages: int = Query(default=1, ge=1, le=15), force: bool = False, _: None = Depends(require_admin)):
     """GET-based collection for HF Spaces (bypasses POST timeout)"""
     collector = get_collector()
     results = collector.collect_all(pages_per_account=pages, force=force)
@@ -64,6 +116,7 @@ def trigger_collection(
     account: str = "",
     pages: int = Query(default=1, ge=1, le=15),
     force: bool = False,
+    _: None = Depends(require_admin),
 ):
     collector = get_collector()
     if account:
@@ -155,7 +208,7 @@ def get_article_stats():
 # ── AI 分析 API ───────────────────────────────────
 
 @app.post("/api/analyze")
-def trigger_analysis(limit: int = Query(default=50, le=200)):
+def trigger_analysis(limit: int = Query(default=50, ge=1, le=200), _: None = Depends(require_admin)):
     analyzer = get_analyzer()
     results = analyzer.analyze_unanalyzed(limit=limit)
     return {
@@ -169,7 +222,7 @@ def trigger_analysis(limit: int = Query(default=50, le=200)):
 
 
 @app.post("/api/analyze/{appmsgid}")
-def analyze_single_article(appmsgid: int):
+def analyze_single_article(appmsgid: int, _: None = Depends(require_admin)):
     """Analyze a single article by appmsgid."""
     from storage import list_articles, update_article_frontmatter
     articles = list_articles(analyzed_only=False, limit=10000)
@@ -198,7 +251,7 @@ def analyze_single_article(appmsgid: int):
 
 
 @app.post("/api/knowledge-base/update")
-def update_knowledge_base(month: str = ""):
+def update_knowledge_base(month: str = "", _: None = Depends(require_admin)):
     if not month:
         from datetime import datetime
         month = datetime.now().strftime("%Y-%m")
@@ -214,7 +267,7 @@ def get_reports():
 
 
 @app.post("/api/reports/generate")
-def generate_report(month: str = "", theme: str = "综合"):
+def generate_report(month: str = "", theme: str = "综合", _: None = Depends(require_admin)):
     result = generate_and_save(month=month, theme=theme)
     return result
 
@@ -224,7 +277,7 @@ def get_structured_report(month: str = ""):
     return generate_structured_report(month=month)
 
 @app.post("/api/reports/weekly")
-def generate_weekly_report(start: str = "", end: str = "", theme: str = "综合"):
+def generate_weekly_report(start: str = "", end: str = "", theme: str = "综合", _: None = Depends(require_admin)):
     """Generate a weekly report in the same style as existing docx weekly reports."""
     from reporter import generate_weekly as gen_weekly
     result = gen_weekly(start=start, end=end, theme=theme)
@@ -318,7 +371,7 @@ def serve_past_report_pdf(pdfname: str):
     from urllib.parse import unquote
     from pdf_extractor import PDF_DIR
     pdfname = unquote(pdfname)
-    pdf_path = PDF_DIR / pdfname
+    pdf_path = safe_file(PDF_DIR, pdfname, {".pdf"})
     if not pdf_path.exists():
         return {"error": "PDF not found"}, 404
     return FileResponse(str(pdf_path), media_type="application/pdf")
@@ -346,7 +399,7 @@ def list_special_reports():
 def download_special_report(filename: str):
     from urllib.parse import unquote
     filename = unquote(filename)
-    file_path = SPECIAL_DIR / filename
+    file_path = safe_file(SPECIAL_DIR, filename, {".pdf", ".docx", ".doc"})
     if not file_path.exists():
         return {"error": "File not found"}, 404
     ext = file_path.suffix.lower()
@@ -389,7 +442,7 @@ def list_ai_reports():
 def get_ai_report(filename: str):
     from urllib.parse import unquote
     filename = unquote(filename)
-    file_path = AI_REPORTS_DIR / filename
+    file_path = safe_file(AI_REPORTS_DIR, filename, {".md"})
     if not file_path.exists():
         return {"error": "File not found"}, 404
     with open(file_path, 'r', encoding='utf-8') as f:
@@ -403,7 +456,7 @@ def get_ai_report(filename: str):
 
 
 @app.post("/api/ai-reports/{filename}/save")
-async def save_ai_report(filename: str, request: Request):
+async def save_ai_report(filename: str, request: Request, _: None = Depends(require_admin)):
     """Save edited report as a new version."""
     from urllib.parse import unquote
     import json as _json
@@ -414,7 +467,7 @@ async def save_ai_report(filename: str, request: Request):
     # Save versioned backup
     from datetime import datetime
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-    orig_path = AI_REPORTS_DIR / filename
+    orig_path = safe_file(AI_REPORTS_DIR, filename, {".md"})
     if orig_path.exists():
         backup_name = filename.replace('.md', f'_v{ts}.md')
         import shutil
@@ -432,7 +485,7 @@ def export_ai_report(filename: str, format: str = "docx"):
     """Export report as docx or pdf."""
     from urllib.parse import unquote
     filename = unquote(filename)
-    file_path = AI_REPORTS_DIR / filename
+    file_path = safe_file(AI_REPORTS_DIR, filename, {".md"})
     if not file_path.exists():
         return {"error": "File not found"}, 404
     
@@ -593,9 +646,13 @@ def download_weekly_report(period: str, filename: str = ""):
     period = unquote(period)
     filename = unquote(filename) if filename else ""
     import os
-    period_dir = WEEKLY_DIR / period
+    if not period or Path(period).name != period:
+        raise HTTPException(status_code=400, detail="Invalid period")
+    period_dir = (WEEKLY_DIR / period).resolve()
+    if period_dir.parent != WEEKLY_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid period")
     if filename:
-        docx_path = period_dir / filename
+        docx_path = safe_file(period_dir, filename, {".docx"})
     else:
         docs = list(period_dir.glob("*.docx"))
         docx_path = docs[0] if docs else None

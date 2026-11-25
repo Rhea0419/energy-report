@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+import json
 
 from analyzer import get_analyzer
 from storage import REPORTS_DIR, list_articles, get_recent_months
@@ -91,8 +92,8 @@ def generate_weekly(start: str = "", end: str = "", theme: str = "综合") -> di
     if not analyzer.api_key:
         return {"error": "未配置 AI API Key"}
     
-    import json as _json
-    prompt = analyzer.WEEKLY_PROMPT.format(
+    from analyzer import WEEKLY_PROMPT
+    prompt = WEEKLY_PROMPT.format(
         start_date=start,
         end_date=end or datetime.now().strftime("%Y-%m-%d"),
         articles=articles_text,

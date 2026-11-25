@@ -7,3 +7,5 @@ data/
 *.db
 .DS_Store
 backend/local_config.py
+*.log
+*.py[cod]

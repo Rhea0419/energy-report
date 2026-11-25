@@ -113,16 +113,22 @@ class Collector:
         return results
 
     def get_status(self) -> dict:
-        self.state.total_articles_collected = count_articles()
+        storage_error = ""
+        try:
+            self.state.total_articles_collected = count_articles()
+        except Exception as exc:
+            storage_error = str(exc)
         return {
             "last_global_collection": self.state.last_global_collection,
             "total_articles_collected": self.state.total_articles_collected,
             "api_balance": self.state.api_balance,
+            "storage_ok": not storage_error,
+            "storage_error": storage_error,
             "accounts": [
                 {
                     "name": cs.account_name,
                     "biz": cs.biz,
-                    "total_articles": count_articles(cs.account_name),
+                    "total_articles": cs.total_articles,
                     "last_collected": cs.last_collected,
                     "enabled": cs.enabled,
                     "error": cs.error,

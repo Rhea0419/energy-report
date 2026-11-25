@@ -158,7 +158,8 @@ def _md_to_html(md_text: str) -> str:
                 if not in_list:
                     html_lines.append('<ul>')
                     in_list = 'ul'
-                html_lines.append(f'<li>{_inline_format(re.sub(r"^[\-\*]\s", "", stripped))}</li>')
+                item_text = re.sub(r"^[\-\*]\s", "", stripped)
+                html_lines.append(f'<li>{_inline_format(item_text)}</li>')
 
             # Ordered list
             elif re.match(r'^\d+[\.\)]\s', stripped):
@@ -167,7 +168,8 @@ def _md_to_html(md_text: str) -> str:
                         html_lines.append(f'</{in_list}>')
                     html_lines.append('<ol>')
                     in_list = 'ol'
-                html_lines.append(f'<li>{_inline_format(re.sub(r"^\d+[\.\)]\s", "", stripped))}</li>')
+                item_text = re.sub(r"^\d+[\.\)]\s", "", stripped)
+                html_lines.append(f'<li>{_inline_format(item_text)}</li>')
 
             else:
                 if in_quote:

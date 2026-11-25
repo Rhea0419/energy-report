@@ -3,10 +3,12 @@ services:
   energy-report:
     build: .
     ports:
-      - "8000:8000"
+      - "8000:7860"
     environment:
-      - DAJIALA_KEY=${DAJIALA_KEY:-JZL7c202e98f5e83144}
+      - DAJIALA_KEY=${DAJIALA_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:8000}
       - OBSIDIAN_VAULT=/data
     volumes:
       - ${OBSIDIAN_VAULT:-./data}:/data

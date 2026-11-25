@@ -338,6 +338,33 @@ tr:hover{background:#f5f7fa}
 const API = '/api';
 
 // ── Navigation ──
+function escapeHTML(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+
+function safeURL(value) {
+  try {
+    const url = new URL(String(value || ''), window.location.origin);
+    return ['http:', 'https:'].includes(url.protocol) ? escapeHTML(url.href) : '';
+  } catch (_) { return ''; }
+}
+
+async function adminFetch(url, options = {}) {
+  let token = sessionStorage.getItem('zhiqing_admin_token') || '';
+  if (!token) token = window.prompt('请输入管理令牌') || '';
+  if (!token) throw new Error('已取消管理操作');
+  sessionStorage.setItem('zhiqing_admin_token', token);
+  const headers = new Headers(options.headers || {});
+  headers.set('X-Admin-Token', token);
+  const response = await fetch(url, {...options, headers});
+  if (response.status === 401) sessionStorage.removeItem('zhiqing_admin_token');
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.detail || ('请求失败（' + response.status + '）'));
+  }
+  return response;
+}
+
 function showPage(name) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById('page-' + name).classList.add('active');
@@ -417,7 +444,7 @@ async function loadDashboard() {
     ? '<div class="empty">暂无文章</div>'
     : '<table>' +
       '<thead><tr><th>公众号</th><th>标题</th><th>时间</th></tr></thead>' +
-      '<tbody>' + recentArts.map(a => '<tr><td><span class="tag tag-source">' + a.source + '</span></td><td><a href="' + a.url + '" target="_blank">' + a.title + '</a></td><td>' + a.post_time + '</td></tr>').join('') +
+      '<tbody>' + recentArts.map(a => '<tr><td><span class="tag tag-source">' + escapeHTML(a.source) + '</span></td><td><a href="' + safeURL(a.url) + '" target="_blank" rel="noopener noreferrer">' + escapeHTML(a.title) + '</a></td><td>' + escapeHTML(a.post_time) + '</td></tr>').join('') +
       '</tbody></table>';
 }
 
@@ -504,15 +531,15 @@ async function loadArticles(page = 1) {
     : pagedArticles.map(a => 
         '<div class="card" style="padding:14px;margin-bottom:8px">' +
         '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">' +
-        '<a href="' + a.url + '" target="_blank" style="color:var(--text);font-size:14px;font-weight:500;text-decoration:none;flex:1;line-height:1.4">' + a.title + '</a>' +
+        '<a href="' + safeURL(a.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-size:14px;font-weight:500;text-decoration:none;flex:1;line-height:1.4">' + escapeHTML(a.title) + '</a>' +
         (a.importance ? ' <span class="stars">' + '⭐'.repeat(a.importance) + '</span>' : '') +
         '</div>' +
         '<div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
-        '<span class="tag tag-source">' + a.source + '</span>' +
-        '<span style="font-size:12px;color:var(--text-secondary)">' + a.post_time + '</span>' +
-        (a.ai_tags || []).map(t => '<span class="tag tag-category">' + t + '</span>').join('') +
+        '<span class="tag tag-source">' + escapeHTML(a.source) + '</span>' +
+        '<span style="font-size:12px;color:var(--text-secondary)">' + escapeHTML(a.post_time) + '</span>' +
+        (a.ai_tags || []).map(t => '<span class="tag tag-category">' + escapeHTML(t) + '</span>').join('') +
         '</div>' +
-        (a.ai_summary ? '<div style="margin-top:4px;font-size:12px;color:var(--text-secondary);line-height:1.5">' + a.ai_summary + '</div>' : '') +
+        (a.ai_summary ? '<div style="margin-top:4px;font-size:12px;color:var(--text-secondary);line-height:1.5">' + escapeHTML(a.ai_summary) + '</div>' : '') +
         '<button class="btn btn-sm btn-outline" style="margin-top:8px" onclick="toggleArticleDetail(' + a.appmsgid + ', this)">详情</button>' +
         '</div>'
       ).join('');
@@ -628,9 +655,10 @@ async function generateReport() {
     if (resp.policies && resp.policies.length > 0) {
       resp.policies.forEach((p, i) => {
         html += '<div style="padding:10px 0;border-bottom:1px solid #f0f0f0">' +
-          '<strong>' + (p.title || '未命名政策') + '</strong>' +
-          (p.source ? ' <span style="font-size:12px;color:#909399">— ' + p.source + '</span>' : '') +
-          (p.points ? '<p style="margin:4px 0 0;font-size:13px;color:#555;line-height:1.6">' + p.points + '</p>' : '') +
+          '<strong>' + escapeHTML(p.title || '未命名政策') + '</strong>' +
+          (p.source ? ' <span style="font-size:12px;color:#909399">— ' + escapeHTML(p.source) + '</span>' : '') +
+          (p.points ? '<p style="margin:4px 0 0;font-size:13px;color:#555;line-height:1.6">' + escapeHTML(p.points) + '</p>' : '') +
+          (safeURL(p.from_url) ? '<a href="' + safeURL(p.from_url) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:6px;font-size:12px;color:#3B82F6;text-decoration:none;padding:2px 8px;border:1px solid #bfdbfe;border-radius:4px">🔗 查看原文</a>' : '') +
           '</div>';
       });
     } else {
@@ -645,10 +673,11 @@ async function generateReport() {
     if (resp.tech_highlights && resp.tech_highlights.length > 0) {
       resp.tech_highlights.forEach(th => {
         html += '<div style="padding:10px 0;border-bottom:1px solid #f0f0f0">' +
-          '<a href="' + th.url + '" target="_blank" style="color:var(--text);font-weight:500;font-size:13px">' + th.title + '</a>' +
-          ' <span style="font-size:11px;color:#909399">— ' + th.source + '</span>' +
-          (th.snippet ? '<p style="margin:4px 0 0;font-size:12px;color:#555;line-height:1.5">' + th.snippet + '</p>' : '') +
-          (th.keywords && th.keywords.length ? '<p style="margin:0;font-size:11px;color:#67c23a">' + th.keywords.join('、') + '</p>' : '') +
+          '<a href="' + safeURL(th.url) + '" target="_blank" rel="noopener noreferrer" style="color:var(--text);font-weight:500;font-size:13px">' + escapeHTML(th.title) + '</a>' +
+          ' <span style="font-size:11px;color:#909399">— ' + escapeHTML(th.source) + '</span>' +
+          (th.snippet ? '<p style="margin:4px 0 0;font-size:12px;color:#555;line-height:1.5">' + escapeHTML(th.snippet) + '</p>' : '') +
+          (th.keywords && th.keywords.length ? '<p style="margin:0;font-size:11px;color:#67c23a">' + th.keywords.map(escapeHTML).join('、') + '</p>' : '') +
+          (safeURL(th.url) ? '<a href="' + safeURL(th.url) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:4px;font-size:12px;color:#3B82F6;text-decoration:none;padding:2px 8px;border:1px solid #bfdbfe;border-radius:4px">🔗 查看原文</a>' : '') +
           '</div>';
       });
     } else {
@@ -670,7 +699,7 @@ async function generateReport() {
       
       html += '<div class="theme-body">';
       if (td.report) {
-        const reportHtml = td.report
+        const reportHtml = escapeHTML(td.report)
           .replace(/^---+$/gm, '')
           .replace(/##\s*(.+)/g, '<h4 style="margin:14px 0 6px;color:#1a56db;font-size:14px;border-bottom:1px solid #e8edf5;padding-bottom:4px">$1</h4>')
           .replace(/###\s*(.+)/g, '<h5 style="margin:10px 0 4px;color:#374151;font-size:13px">$1</h5>')
@@ -681,10 +710,13 @@ async function generateReport() {
       } else {
         html += '<p style="color:#909399">该主题暂无分析报告</p>';
       }
-      // Key articles
+      // Key articles with traceback buttons
       if (td.key_articles && td.key_articles.length) {
-        html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f0f0f0;font-size:12px;color:#909399">📎 ' +
-          td.key_articles.map(a => '<a href="' + a.url + '" target="_blank" style="color:#409eff">' + a.title + '</a>').join(' &nbsp;|&nbsp; ') +
+        html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid #f0f0f0">' +
+          '<div style="font-size:12px;color:#909399;margin-bottom:6px">📎 相关原文回溯</div>' +
+          td.key_articles.filter(a => safeURL(a.url)).map(a =>
+            '<a href="' + safeURL(a.url) + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:2px 4px 2px 0;font-size:12px;color:#3B82F6;text-decoration:none;padding:3px 10px;border:1px solid #bfdbfe;border-radius:4px;background:#eff6ff">🔗 ' + escapeHTML(a.title) + '</a>'
+          ).join('') +
           '</div>';
       }
       html += '</div></div>';
@@ -719,7 +751,7 @@ function filterInsightItems() {
 }
 
 function formatMarkdown(md) {
-  return md
+  return escapeHTML(md)
     .replace(/^### (.+)$/gm, '<h3>$1</h3>')
     .replace(/^## (.+)$/gm, '<h2>$1</h2>')
     .replace(/^# (.+)$/gm, '<h1>$1</h1>')
@@ -803,7 +835,8 @@ async function generateWeekly() {
   btn.disabled = true;
 
   try {
-    const resp = await fetch(API + '/reports/weekly?start=' + start + '&end=' + end + '&theme=' + theme, { method: 'POST' }).then(r => r.json());
+    const params = new URLSearchParams({start, end, theme});
+    const resp = await adminFetch(API + '/reports/weekly?' + params.toString(), { method: 'POST' }).then(r => r.json());
     if (resp.error) { throw new Error(resp.error); }
     document.getElementById('weekly-content').innerHTML = '<div class="report-preview">' + formatMarkdown(resp.content) + '</div>';
     document.getElementById('weekly-charts').style.display = 'grid';
@@ -967,7 +1000,7 @@ async function loadAIInsights() {
     html += '<div class="ai-report-item" onclick="viewAIReport(\'' + r.filename + '\', this)" ' +
       'style="padding:10px 12px;border-radius:6px;cursor:pointer;font-size:13px;margin-bottom:4px;transition:.2s;' +
       (i === 0 ? 'background:#ecf5ff;color:var(--primary);font-weight:500' : '') + '">' +
-      r.title + '</div>';
+      escapeHTML(r.title) + '</div>';
   });
   html += '</div>';
   html += '<div id="ai-report-view" style="flex:1;min-width:0;max-width:800px"><div class="loading">加载中...</div></div>';
@@ -1012,11 +1045,12 @@ async function viewAIReport(filename, el) {
       const cid = 'chart-' + (chartId++);
       html += '<div class="chart-container" style="margin:20px 0;text-align:center">' +
         '<div id="' + cid + '" style="width:100%;height:280px"></div>' +
-        '<div style="font-size:12px;color:#666;margin-top:4px">' + spec.split('|')[0].replace('pie','').replace('bar','').replace('radar','').replace('timeline','') + '</div>' +
+        '<div style="font-size:12px;color:#666;margin-top:4px">' + escapeHTML(spec.split('|')[0].replace('pie','').replace('bar','').replace('radar','').replace('timeline','')) + '</div>' +
         '</div>';
       setTimeout(() => renderChart(cid, spec), 50);
       return;
     }
+    line = escapeHTML(line);
     // Table
     if (line.startsWith('|') && line.includes('|')) {
       if (!inTable) { inTable = true; isFirstRow = true; tableHtml = '<table style="width:100%;border-collapse:collapse;margin:16px 0;font-size:13px">'; }
@@ -1101,7 +1135,7 @@ async function saveAIReport() {
   document.getElementById('btn-cancel').style.display = 'none';
   
   try {
-    const resp = await fetch(API + '/ai-reports/' + encodeURIComponent(currentAIFile) + '/save', {
+    const resp = await adminFetch(API + '/ai-reports/' + encodeURIComponent(currentAIFile) + '/save', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({html: html})
@@ -1344,13 +1378,13 @@ function toggleArticleDetail(appmsgid, btn) {
     detail.className = 'article-detail';
     detail.style.cssText = 'background:#f9fafb;border-radius:8px;padding:16px;margin-bottom:8px';
     detail.innerHTML = 
-      '<h4 style="margin:0 0 8px">' + art.title + '</h4>' +
-      (art.ai_summary ? '<p style="color:#303133;line-height:1.6"><strong>摘要：</strong>' + art.ai_summary + '</p>' : '<p style="color:#909399">尚未分析 <button class="btn btn-sm" style="margin-left:8px;background:var(--primary);color:#fff" onclick="analyzeOne(' + appmsgid + ', this)">🔍 分析此文</button></p>') +
-      (art.ai_tags && art.ai_tags.length ? '<p><strong>标签：</strong>' + art.ai_tags.map(t => '<span class="tag tag-category">' + t + '</span>').join(' ') + '</p>' : '') +
-      (art.ai_key_data && art.ai_key_data.length ? '<p><strong>关键数据：</strong>' + JSON.stringify(art.ai_key_data) + '</p>' : '') +
-      (art.ai_policy ? '<p><strong>政策要点：</strong>' + art.ai_policy + '</p>' : '') +
-      (art.ai_viewpoint ? '<p><strong>观点：</strong>' + art.ai_viewpoint + '</p>' : '') +
-      '<p style="margin-top:8px"><a href="' + art.url + '" target="_blank">查看原文 →</a></p>';
+      '<h4 style="margin:0 0 8px">' + escapeHTML(art.title) + '</h4>' +
+      (art.ai_summary ? '<p style="color:#303133;line-height:1.6"><strong>摘要：</strong>' + escapeHTML(art.ai_summary) + '</p>' : '<p style="color:#909399">尚未分析 <button class="btn btn-sm" style="margin-left:8px;background:var(--primary);color:#fff" onclick="analyzeOne(' + appmsgid + ', this)">🔍 分析此文</button></p>') +
+      (art.ai_tags && art.ai_tags.length ? '<p><strong>标签：</strong>' + art.ai_tags.map(t => '<span class="tag tag-category">' + escapeHTML(t) + '</span>').join(' ') + '</p>' : '') +
+      (art.ai_key_data && art.ai_key_data.length ? '<p><strong>关键数据：</strong>' + escapeHTML(JSON.stringify(art.ai_key_data)) + '</p>' : '') +
+      (art.ai_policy ? '<p><strong>政策要点：</strong>' + escapeHTML(JSON.stringify(art.ai_policy)) + '</p>' : '') +
+      (art.ai_viewpoint ? '<p><strong>观点：</strong>' + escapeHTML(art.ai_viewpoint) + '</p>' : '') +
+      (safeURL(art.url) ? '<p style="margin-top:8px"><a href="' + safeURL(art.url) + '" target="_blank" rel="noopener noreferrer">查看原文 →</a></p>' : '');
     card.after(detail);
     btn.textContent = '收起';
   }).catch(() => { btn.textContent = '详情'; });
@@ -1358,14 +1392,14 @@ function toggleArticleDetail(appmsgid, btn) {
 
 async function collectAll() {
   toast('开始采集所有公众号文章...', 'info');
-  const data = await fetch(API + '/collect', { method: 'POST' }).then(r => r.json());
+  const data = await adminFetch(API + '/collect', { method: 'POST' }).then(r => r.json());
   toast('采集完成！新增 ' + data.total_new + ' 篇文章', 'success');
   loadDashboard();
 }
 
 async function runAnalysis() {
   toast('开始 AI 分析...', 'info');
-  const data = await fetch(API + '/analyze', { method: 'POST' }).then(r => r.json());
+  const data = await adminFetch(API + '/analyze', { method: 'POST' }).then(r => r.json());
   toast('分析完成！处理了 ' + data.analyzed + ' 篇文章', 'success');
   loadKnowledgeBase();
 }
@@ -1375,15 +1409,15 @@ async function analyzeOne(appmsgid, btn) {
   btn.textContent = '⏳ 分析中...';
   const detailDiv = btn.closest('div');
   try {
-    const resp = await fetch(API + '/analyze/' + appmsgid, { method: 'POST' });
+    const resp = await adminFetch(API + '/analyze/' + appmsgid, { method: 'POST' });
     const data = await resp.json();
     if (data.ok) {
       // Replace the "尚未分析" section with the fresh analysis result
       const parent = btn.closest('p');
-      parent.innerHTML = '<strong>摘要：</strong>' + (data.ai_summary || '(无)') +
-        (data.ai_tags && data.ai_tags.length ? '<br><strong>标签：</strong>' + data.ai_tags.map(t => '<span class="tag tag-category">' + t + '</span>').join(' ') : '') +
-        (data.ai_policy ? '<br><strong>政策要点：</strong>' + data.ai_policy : '') +
-        (data.ai_viewpoint ? '<br><strong>观点：</strong>' + data.ai_viewpoint : '');
+      parent.innerHTML = '<strong>摘要：</strong>' + escapeHTML(data.ai_summary || '(无)') +
+        (data.ai_tags && data.ai_tags.length ? '<br><strong>标签：</strong>' + data.ai_tags.map(t => '<span class="tag tag-category">' + escapeHTML(t) + '</span>').join(' ') : '') +
+        (data.ai_policy ? '<br><strong>政策要点：</strong>' + escapeHTML(JSON.stringify(data.ai_policy)) : '') +
+        (data.ai_viewpoint ? '<br><strong>观点：</strong>' + escapeHTML(data.ai_viewpoint) : '');
       toast('分析完成！', 'success');
     } else {
       btn.textContent = '🔍 重试';

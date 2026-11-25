@@ -1,6 +1,18 @@
 # 智擎商研 (ZhiQing ThinkTank) — AI Agent Handoff
 
-> 写于 2026-07-17，接手此项目的 AI Agent 请先读完本文档。
+> 写于 2026-07-17，最近更新 2026-11-17（grok 接手 + 大家啦 API 升级已记录）。接手此项目的 AI Agent 请先读完本文档。
+
+---
+
+## 0. 本机运行环境（接手必读）
+
+- **网络**：国内网络环境下，`dajiala.com`、`supabase`、`smm.cn` 可直连；`x.ai` / `api.x.ai` / `huggingface.co` 被墙，需走本机 Clash 代理 `127.0.0.1:7897`。
+- **运行 Grok Build**：本机已装 `grok`（xAI 本地编码 Agent）。运行前需 export 代理 + API Key（x.ai 被墙，缺了跑不了）：
+  ```bash
+  export HTTPS_PROXY=http://127.0.0.1:7897 HTTP_PROXY=http://127.0.0.1:7897 ALL_PROXY=http://127.0.0.1:7897
+  export XAI_API_KEY="xai-..."   # xAI API Key（console.x.ai 建）
+  ```
+- **Python**：SMM 拉数必须用系统 `/usr/bin/python3`（hermes venv 无 openpyxl）。
 
 ---
 
@@ -72,6 +84,11 @@ energy-report/
 ### 4.2 价格数据更新至 2026-07-16
 
 - 9 品种最新数据已在线上
+
+### 4.3 公众号采集接口排查（2026-11-17）
+
+- 实测 12 个公众号：11 活 + 1 死（储能领跑者联盟）
+- 发现大家啦 API 升级：参数 `name`→`nickname`、分页 `total_page`→offset 游标，`collector.py` 已失效（详见第 10 节）
 
 ## 5. 部署流程
 
@@ -168,10 +185,22 @@ SMM API → fetch_smm.py → commodities/data/prices.db
 - AI 月报主题报告已回退到数据聚合模式
 - 充值后恢复
 
-## 10. 大家啦 API
+## 10. 大家啦 API（公众号采集）— ⚠️ 接口已升级（2026-11-17 实测）
 
-- 12 个活跃公众号，7 个死号（从 config.py 已删除）
-- 死号：海上风电/黑鹰光伏/索比光伏网/索比咨询/线缆哥/中国电力报/中国招标投标协会
+采集通道：`POST https://www.dajiala.com/fbmain/monitor/v3/post_history`，Key 在 `backend/local_config.py`（本地）和 HF Space 环境变量 `DAJIALA_KEY`（生产），两处一致。
+
+**接口变化（2026-11 起，旧代码已失效）：**
+- 请求参数：`name` → **`nickname`**（发 `name` 会返回 `code=105`「参数错误，建议采用 ghid、url 或 nickname」）
+- 分页：`total_page`（页码）→ **`offset`（游标）+ `is_end`（0/1，1=结束）**，已无 `total_page` 字段
+- 公众号名字段：`mp_nickname` → `nickname`；ghid：`mp_ghid` → `ghid`
+- 不变：`remain_money`（余额）、`data`（文章数组，字段 `appmsgid`/`title`/`post_time_str`/`url`/`digest` 仍在）、`cost_money`（每次扣费约 0.16 元）
+
+**当前状态：`collector.py` 已坏**——`_call_api` 发 `name`、翻页读 `total_page`，导致每次采集返回 code=105，一篇文章都收不到。修复点：`_call_api` 里 `name`→`nickname`；`collect_account` 翻页改 offset 游标 + is_end 判断；`mp_nickname`/`mp_ghid` 改读 `nickname`/`ghid`。
+
+**公众号清单（2026-11-17 实测）：**
+- 活跃 11 个：北极星储能网 / 北极星电力网 / 北极星风力发电网 / 北极星光伏学社 / 北极星火力发电网 / 北极星太阳能光伏网 / CCPA风电混塔分会 / 储能头条 / 风电头条 / 光伏头条 / 光伏們
+- 新死号：储能领跑者联盟（`code=107`「公众号不存在」）
+- 更早删除的 7 个死号：海上风电 / 黑鹰光伏 / 索比光伏网 / 索比咨询 / 线缆哥 / 中国电力报 / 中国招标投标协会
 
 ## 11. 常见陷阱
 
@@ -185,6 +214,7 @@ SMM API → fetch_smm.py → commodities/data/prices.db
 8. **前端 JS 字符串拼接严禁内嵌复杂 onclick** → 用 data 属性+事件委托
 9. **月报洞察不要双栏** → 用户明确要求单列布局
 10. **AI 写报告严禁编造数据** → 不确定的数字直接删除
+11. **大家啦采集返回 code=105** → 接口参数已从 `name` 改成 `nickname`（2026-11），改 `collector.py` 的 `_call_api`；分页读 `total_page` 已失效，改用 `offset` + `is_end`
 
 ## 12. Cron 定时任务
 

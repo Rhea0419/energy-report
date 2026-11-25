@@ -22,7 +22,9 @@ def _build_report_from_data(tname: str, matched: list) -> str:
     for m in top:
         s = m["article"].ai_summary or m["article"].digest
         if s:
-            summaries.append(f"• 【{m['article'].title}】{s}")
+            url = m['article'].url or ''
+            link = f' [🔗]({url})' if url else ''
+            summaries.append(f"• 【{m['article'].title}】{s}{link}")
     
     # Collect key data
     data_points = []
@@ -37,7 +39,7 @@ def _build_report_from_data(tname: str, matched: list) -> str:
                     data_points.append(f"• {name}：{val}{unit}")
     
     # Article titles for events (show more)
-    titles = [f"• {m['article'].title}（{m['article'].source}）" for m in top[:15]]
+    titles = [f"• [{m['article'].title}]({m['article'].url or ''})（{m['article'].source}）" for m in top[:15]]
     
     report = f"""## 一、市场动态
 

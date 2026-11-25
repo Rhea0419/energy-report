@@ -5,29 +5,48 @@ from datetime import datetime
 from typing import Optional
 from pathlib import Path
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+from dataclasses import asdict
 
 from config import RAW_ARTICLE_DIR, REPORTS_DIR, SYSTEM_DIR
 
-SUPABASE_URL = os.getenv("SUPABASE_URL", "https://ojwbdtfzuqrqgevlqabt.supabase.co")
-SUPABASE_KEY = os.getenv("SUPABASE_KEY", "sb_publishable_khKk8u1vRVFFCvp1yQlNsg_rkUOqt4r")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "https://cpgehvzvovmbdnjeuqid.supabase.co")
+SUPABASE_KEY = os.getenv("SUPABASE_KEY", "sb_publishable_71VDWn2-ZkoYk8qi5wbFtQ_N95tLeC7")
 SUPABASE_SECRET = os.getenv("SUPABASE_SECRET", "")  # For writes, set in HF env
 
-HEADERS = {
+READ_HEADERS = {
     "apikey": SUPABASE_KEY,
     "Authorization": f"Bearer {SUPABASE_KEY}",
     "Content-Type": "application/json",
     "Prefer": "return=representation",
 }
 
+
+def _headers_for(method: str) -> dict:
+    key = SUPABASE_SECRET if method.upper() in {"POST", "PATCH", "PUT", "DELETE"} and SUPABASE_SECRET else SUPABASE_KEY
+    headers = READ_HEADERS.copy()
+    headers["apikey"] = key
+    headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+_session = requests.Session()
+_session.mount("https://", HTTPAdapter(max_retries=Retry(
+    total=2,
+    backoff_factor=0.3,
+    status_forcelist=(429, 500, 502, 503, 504),
+    allowed_methods=("GET", "HEAD", "OPTIONS"),
+)))
+
 def _rpc(method, path, data=None, params=None):
     """Make a Supabase REST API call."""
     url = f"{SUPABASE_URL}/rest/v1{path}"
-    kwargs = {"headers": HEADERS.copy()}
+    kwargs = {"headers": _headers_for(method)}
     if params:
         kwargs["params"] = params
     if data is not None:
         kwargs["json"] = data
-    resp = requests.request(method, url, **kwargs)
+    resp = _session.request(method, url, timeout=(5, 20), **kwargs)
     resp.raise_for_status()
     return resp.json() if resp.text else []
 
@@ -177,19 +196,25 @@ def ensure_dirs():
     pass
 
 # State persistence (kept as local file)
-from models import SystemState
+from models import CollectionStatus, SystemState
 
 def load_state() -> SystemState:
     state_file = SYSTEM_DIR / "collection_state.json"
     if state_file.exists():
         try:
-            return SystemState(**json.loads(state_file.read_text()))
+            raw = json.loads(state_file.read_text(encoding="utf-8"))
+            raw["accounts"] = {
+                name: value if isinstance(value, CollectionStatus) else CollectionStatus(**value)
+                for name, value in raw.get("accounts", {}).items()
+            }
+            return SystemState(**raw)
         except Exception:
             pass
     return SystemState()
 
 def save_state(state: SystemState):
     SYSTEM_DIR.mkdir(parents=True, exist_ok=True)
-    (SYSTEM_DIR / "collection_state.json").write_text(
-        json.dumps(state.__dict__, ensure_ascii=False, indent=2)
-    )
+    state_file = SYSTEM_DIR / "collection_state.json"
+    temp_file = state_file.with_suffix(".tmp")
+    temp_file.write_text(json.dumps(asdict(state), ensure_ascii=False, indent=2), encoding="utf-8")
+    temp_file.replace(state_file)
